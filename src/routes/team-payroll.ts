@@ -21,6 +21,7 @@ import {
 } from '../team/payroll-data.ts'
 import { teamSettingsFor } from './team-rms.ts'
 import { refreshClosing } from './agent-closing.ts'
+import { wageDateAllowed } from '../domain/wage-date.ts'
 
 /**
  * Team, management side: attendance review and payroll.
@@ -736,7 +737,7 @@ export async function teamPayrollRoutes(app: FastifyInstance): Promise<void> {
         throw conflict('team:PAYSLIP_NOT_PAID')
       }
       const paidOn = payslip.paidOn.toISOString().slice(0, 10)
-      if (body.businessDate !== paidOn && body.businessDate !== addDays(paidOn, -1)) throw conflict('team:WAGE_DATE_OUT_OF_RANGE')
+      if (!wageDateAllowed(body.businessDate, payslip.periodEnd.toISOString().slice(0, 10), paidOn)) throw conflict('team:WAGE_DATE_OUT_OF_RANGE')
       const expense = await tx.expense.findUniqueOrThrow({ where: { id: payslip.expenseId } })
       const before = expense.businessDate.toISOString().slice(0, 10)
       if (before === body.businessDate) return { changed: false, businessDate: before, paidOn }

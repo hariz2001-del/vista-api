@@ -79,6 +79,33 @@ it('records confirmed historical payroll once, guards reviewed amounts and links
   expect(c1).toMatchObject({ actualExpensesSen: 3500, missingReceiptExpenseIds: [] })
 })
 
+it('moves wages marked paid days late back to the day the money left, never before the period ends', async () => {
+  const { business, headers, agent } = await setup()
+  const rms = async (url: string, payload: object) => {
+    const r = await app.inject({ method: 'POST', url, headers, payload }); expect(r.statusCode, r.body).toBe(200); return r.json()
+  }
+  const workType = await rms('/rms/team/work-types', { name: 'Regular', rateSenPerHour: 700 })
+  const staff = await rms('/rms/team/staff', { name: 'Sofea', defaultWorkTypeId: workType.workType.id })
+  await rms('/rms/team/attendance', { staffId: staff.staff.id, startAt: '2026-10-30T17:00:00+08:00', endAt: '2026-10-30T22:00:00+08:00' })
+  const post = (url: string, payload: object) => app.inject({ method: 'POST', url, payload, headers: agent() })
+  const id = (await post('/agent/team/payroll/approve', { staffId: staff.staff.id, start: '2026-10-26', end: '2026-11-01', expectedTotalSen: 3500 })).json().payslipId
+  // Transferred on the 1/11 trading day, but only marked paid in Vista on 9/11.
+  expect((await post(`/agent/team/payslips/${id}/pay`, { paidOn: '2026-11-09', expectedTotalSen: 3500, confirmedAlreadyPaid: true })).statusCode).toBe(200)
+  const path = `/agent/team/payslips/${id}/wage-date`
+  const fix = { businessDate: '2026-11-01', expectedTotalSen: 3500, reason: 'Transferred 1/11, marked paid 9/11' }
+  expect((await post(path, { ...fix, businessDate: '2026-10-31' })).statusCode).toBe(409)
+  expect((await post(path, { ...fix, businessDate: '2026-11-10' })).statusCode).toBe(409)
+  const moved = await post(path, fix)
+  expect(moved.statusCode, moved.body).toBe(200)
+  expect(moved.json()).toMatchObject({ changed: true, from: '2026-11-09', businessDate: '2026-11-01', paidOn: '2026-11-09' })
+  expect(await prisma.payslip.findUniqueOrThrow({ where: { id } })).toMatchObject({ paidOn: new Date('2026-11-09'), status: 'PAID' })
+  expect(await prisma.expense.findFirstOrThrow({ where: { businessId: business.businessId } })).toMatchObject({ businessDate: new Date('2026-11-01') })
+  const p = await post('/agent/closing/preview', { businessDate: '2026-11-01', salesSen: 0, expensesSen: 3500, closingBankSen: 10000 })
+  const detail = (await post('/agent/closing/confirm', { confirmationId: p.json().confirmationId })).json().closing.detail
+  expect(detail).toMatchObject({ actualExpensesSen: 3500, missingReceiptExpenseIds: [] })
+  expect(detail.flags).not.toContain('AWAITING_RECEIPTS')
+})
+
 it('shares roster rules with RMS, attributes Hermes, and refuses viewers and other businesses', async () => {
   const { business, agent } = await setup()
   const created = await app.inject({ method: 'POST', url: '/agent/team/weeks', headers: agent(), payload: { weekStart: '2026-10-12', fromTemplate: false } })
