@@ -1728,17 +1728,19 @@ model AgentKey {
   revokedAt  DateTime? @map("revoked_at")
   createdAt  DateTime  @default(now()) @map("created_at")
 
-  business Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
+  directUserId String? @map("direct_user_id")
+  directUser   AgentUser? @relation(fields: [businessId, directUserId], references: [businessId, id], onDelete: Restrict)
+  business     Business @relation(fields: [businessId], references: [id], onDelete: Restrict)
 
   @@unique([businessId, id])
   @@map("agent_keys")
 }
 
-/// Someone allowed to use the agent, by Telegram user id (never by username).
+/// An agent identity. Direct credentials bind it without using a Telegram ID.
 model AgentUser {
   id             String    @id @default(uuid())
   businessId     String    @map("business_id")
-  telegramUserId BigInt    @map("telegram_user_id")
+  telegramUserId BigInt?   @map("telegram_user_id")
   name           String
   role           AgentRole
   isActive       Boolean   @default(true) @map("is_active")
@@ -1747,6 +1749,7 @@ model AgentUser {
   business Business          @relation(fields: [businessId], references: [id], onDelete: Restrict)
   uploads  ReceiptDocument[] @relation("ReceiptUploadedBy")
   actions  AgentAction[]
+  directKeys AgentKey[]
 
   @@unique([businessId, telegramUserId])
   @@unique([businessId, id])

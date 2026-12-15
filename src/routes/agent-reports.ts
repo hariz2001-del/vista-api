@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { requireAgent } from '../auth.ts'
+import { agentAuthHeaders, requireAgent } from '../auth.ts'
 import { DomainError } from '../errors.ts'
 import { baseline, textPath } from '../documents/text.ts'
 import type { MadeFile } from '../documents/send.ts'
@@ -27,7 +27,7 @@ async function currentWeekId(request: FastifyRequest): Promise<string | null> {
 
 export async function agentReportRoutes(app: FastifyInstance) {
   async function read(request: FastifyRequest, path: string): Promise<Record<string, any>> {
-    const response = await app.inject({ method: 'GET', url: path, headers: { authorization: request.headers.authorization!, 'x-telegram-user': String(request.headers['x-telegram-user']) } })
+    const response = await app.inject({ method: 'GET', url: path, headers: agentAuthHeaders(request) })
     if (response.statusCode >= 400) {
       const error = response.json()
       throw new DomainError(error.error ?? 'agent:REPORT_FAILED', response.statusCode, error.message ?? 'Cannot load report data.')

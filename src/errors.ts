@@ -139,6 +139,8 @@ export const MESSAGES: Record<string, string> = {
   'team:NOT_A_BACKUP': 'Only a backup has their own times on a shift.',
   'agent:UNAUTHORIZED': 'That Sarang AI key is not valid. Make a new one in RMS Settings.',
   'agent:UNKNOWN_USER': 'This Telegram account is not on the Sarang AI list. Add it in RMS Settings.',
+  'agent:DIRECT_KEY_ACTIVE': 'Revoke the active direct key before creating a replacement.',
+  'agent:DIRECT_KEY_UNVERIFIED': 'Verify the direct connection before retiring Telegram keys.',
   'agent:NOT_ALLOWED': 'This Telegram account can only look, not change anything.',
   'agent:USER_EXISTS': 'That Telegram user is already on the list.',
   'agent:RECEIPT_IMAGE_MISSING': 'Receipt image missing',

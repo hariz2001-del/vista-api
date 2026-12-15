@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { requireAgent } from '../auth.ts'
+import { agentAuthHeaders, requireAgent } from '../auth.ts'
 import { conflict, notFound } from '../errors.ts'
 import { sameVendor } from '../receipt-matching.ts'
 import { agentClock } from '../domain/agent-clock.ts'
@@ -135,7 +135,7 @@ export async function agentBusinessRoutes(app: FastifyInstance) {
     const candidate=await request.db.receiptJob.findUnique({where:{id:jobId}})
     const boundDrive=driveConfigured() && env.DRIVE_BUSINESS_ID===request.businessId
     if(!body.error && boundDrive && candidate?.status==='RUNNING' && candidate.leaseUntil?.toISOString()===body.leaseToken) {
-      const result=await app.inject({method:'POST',url:`/agent/receipts/${candidate.receiptId}/checks`,payload:{},headers:{authorization:request.headers.authorization!,'x-telegram-user':request.agentUser!.telegramUserId}})
+      const result=await app.inject({method:'POST',url:`/agent/receipts/${candidate.receiptId}/checks`,payload:{},headers:agentAuthHeaders(request)})
       if(result.statusCode>=400) body.error='Evidence cross-check incomplete; retry needed.'
       if(!body.error){
         try{const retention=await retainBulkScanOnly(request.db,candidate.receiptId);if(!retention.notRequested && !retention.retired)body.error='Colour crop/readback incomplete; original retained.'}catch{body.error='Verified scan-only retention incomplete; retry safely.'}

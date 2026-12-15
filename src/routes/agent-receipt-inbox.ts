@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { requireAgent } from '../auth.ts'
+import { agentAuthHeaders, requireAgent } from '../auth.ts'
 import { DomainError, notFound, conflict } from '../errors.ts'
 import { inboxSettings } from '../receipt-inbox.ts'
 import { readingHash } from '../receipt-form.ts'
@@ -13,7 +13,7 @@ const json = (value: any) => JSON.parse(JSON.stringify(value))
 const reviewQuery=z.object({order:z.enum(['flags','others','oldest']).default('oldest'),offset:z.number().int().min(0).max(10000).default(0),sequential:z.boolean().default(false),scope:z.enum(['all','batch']).default('all'),bulkId:ID.optional()})
 export async function agentReceiptInboxRoutes(app: FastifyInstance) {
   async function invoke(r: FastifyRequest, method: 'GET' | 'POST', path: string, payload?: object) {
-    const reply = await app.inject({ method, url: path, payload, headers: { authorization: r.headers.authorization!, 'x-telegram-user': r.agentUser!.telegramUserId } })
+    const reply = await app.inject({ method, url: path, payload, headers: agentAuthHeaders(r) })
     const body = reply.json()
     if (reply.statusCode >= 400) throw new DomainError(body.error, reply.statusCode, body.message)
     return body

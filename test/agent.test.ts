@@ -49,6 +49,38 @@ const image = (seed: string) => Buffer.from(`fake receipt image ${seed}`).toStri
 type Receipt = { id: string; status: string; totalSen: number | null; expenses?: Array<{ id: string }> }
 
 describe('sarang ai — keys and who may use it', () => {
+  it('connects one direct identity without Telegram and retires only this business’s legacy keys', async () => {
+    const { b, key: legacyKey } = await setUp()
+    const other = await setUp()
+    const create = (role: string) => owner(b, 'POST', '/rms/agent/direct-key', { label: 'ChatGPT', role })
+    const retire = () => owner(b, 'POST', '/rms/agent/telegram/retire')
+    const created = await ok<{ id: string; key: string }>(create('VIEWER'))
+    const headers = authed(created.key)
+    expect((await create('OWNER')).statusCode).toBe(409)
+    expect((await retire()).statusCode).toBe(409)
+    const me = await app.inject({ method: 'GET', url: '/agent/me', headers })
+    expect(me.json()).toMatchObject({ user: { name: 'ChatGPT', role: 'VIEWER', telegramUserId: null } })
+    const attemptedWrite = await agent(created.key, '111', 'POST', '/agent/receipts', { imageBase64: image('blocked') })
+    expect(attemptedWrite.statusCode).toBe(403)
+    await ok(retire())
+    expect((await agent(legacyKey, '111', 'GET', '/agent/me')).statusCode).toBe(401)
+    expect((await agent(other.key, '111', 'GET', '/agent/me')).statusCode).toBe(200)
+    await ok(owner(b, 'POST', `/rms/agent/keys/${created.id}/revoke`))
+    expect((await app.inject({ method: 'GET', url: '/agent/me', headers })).statusCode).toBe(401)
+
+    const replacement = await ok<{ key: string }>(create('BOOKKEEPER'))
+    const upload = await ok<{ receipt: Receipt }>(app.inject({
+      method: 'POST', url: '/agent/receipts', headers: authed(replacement.key),
+      payload: { imageBase64: image('direct attachment'), telegramChatId: '111', telegramMessageId: '5' },
+    }))
+    const row = await prisma.receiptDocument.findUniqueOrThrow({ where: { id: upload.receipt.id }, include: { uploadedBy: true } })
+    expect(row.telegramChatId).toBeNull()
+    expect(row.telegramMessageId).toBeNull()
+    expect(row.uploadedBy).toMatchObject({ name: 'ChatGPT', role: 'BOOKKEEPER', telegramUserId: null })
+    const form = await app.inject({ method: 'GET', url: `/agent/receipts/${upload.receipt.id}/form`, headers: authed(replacement.key) })
+    expect(form.statusCode, form.body).toBe(200)
+  })
+
   it('lets only listed Telegram users in, each to their role', async () => {
     const { key } = await setUp()
     expect((await agent(key, '111', 'GET', '/agent/me')).json()).toMatchObject({ user: { name: 'Kirko', role: 'BOOKKEEPER' } })

@@ -227,7 +227,8 @@ export async function chopperStashRoutes(app: FastifyInstance) {
   /** Chopper's whole stash, after every change. Receipts it no longer holds are closed here. */
   app.put('/agent/chopper/stash', bookkeeper, async (request) => {
     const body = z.object({ receipts: z.array(stashItem).max(500) }).parse(request.body)
-    const telegramUser = String(request.agentUser!.telegramUserId)
+    const actor = request.agentUser!
+    const telegramUser = actor.telegramUserId ?? actor.id
     const keys = body.receipts.map(r => r.receiptKey)
     await request.db.$transaction(async (tx) => {
       for (const item of body.receipts) {
