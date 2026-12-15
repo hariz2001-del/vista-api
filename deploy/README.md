@@ -82,6 +82,19 @@ For **vista-pos** and **vista-rms**, each its own project:
   (`https://api.vistahub.my`, or its `*.vercel.app` address until the domain is on).
   **Never** set `VITE_DEMO` in production.
 
+### Direct Codex connection
+
+After applying the direct-agent database migration and deploying the API and RMS,
+create a ChatGPT key in **RMS Settings → Agent connections**. Select the role the
+Codex tasks need. Store the one-time value as `VISTA_DIRECT_AGENT_KEY` in the
+Codex Cloud vault, restricted to the Vista environment and `api.vistahub.my`.
+Send it as the bearer token when calling `GET /agent/me`. Verify the business,
+role and direct identity before using any write routes.
+
+Finish or reconcile pending Chopper work before selecting **Disconnect Telegram**
+in RMS. This action revokes the business's Telegram keys and retains historical
+receipts and actions. Confirm the direct connection still works after retirement.
+
 Then set the API's `CORS_ORIGINS` to these two sites' addresses and **redeploy the API**
 (Deployments → ⋯ → Redeploy) so it picks the change up.
 

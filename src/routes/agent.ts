@@ -135,6 +135,7 @@ export function previewToken(receipt: { id: string; updatedAt: Date }, entries: 
 // ---------------------------------------------------------------------------
 
 const keyBody = z.object({ label: z.string().trim().min(1).max(60) })
+const directKeyBody = keyBody.extend({ role: z.enum(['OWNER', 'BOOKKEEPER', 'VIEWER']) })
 const userBody = z.object({
   telegramUserId: TELEGRAM_ID,
   name: z.string().trim().min(1).max(60),
@@ -189,21 +190,22 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/rms/agent', { preHandler: requireOwner }, async (request) => {
     const [keys, users, open] = await Promise.all([
-      request.db.agentKey.findMany({ orderBy: { createdAt: 'desc' } }),
-      request.db.agentUser.findMany({ orderBy: { createdAt: 'asc' } }),
+      request.db.agentKey.findMany({ orderBy: { createdAt: 'desc' }, include: { directUser: { select: { role: true } } } }),
+      request.db.agentUser.findMany({ where: { telegramUserId: { not: null } }, orderBy: { createdAt: 'asc' } }),
       request.db.receiptDocument.count({ where: { status: { in: ['UPLOADED', 'PENDING_REVIEW', 'SKIPPED'] } } }),
     ])
     return {
       keys: keys.map((key) => ({
         id: key.id,
         label: key.label,
+        directRole: key.directUser?.role ?? null,
         createdAt: key.createdAt.toISOString(),
         lastUsedAt: key.lastUsedAt?.toISOString() ?? null,
         revokedAt: key.revokedAt?.toISOString() ?? null,
       })),
       users: users.map((user) => ({
         id: user.id,
-        telegramUserId: user.telegramUserId.toString(),
+        telegramUserId: user.telegramUserId!.toString(),
         name: user.name,
         role: user.role,
         isActive: user.isActive,
@@ -222,11 +224,45 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
     return { id: row.id, key }
   })
 
+  app.post('/rms/agent/direct-key', { preHandler: requireOwner }, async (request, reply) => {
+    const { label, role } = directKeyBody.parse(request.body)
+    const { db, businessId } = request
+    const key = newAgentKey()
+    try {
+      const row = await db.$transaction(async (tx) => {
+        const user = await tx.agentUser.create({ data: { businessId, name: label, role } })
+        return tx.agentKey.create({
+          data: { businessId, label, keyHash: hashAgentKey(key), directUserId: user.id },
+        })
+      })
+      reply.header('Cache-Control', 'no-store')
+      return { id: row.id, key }
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw conflict('agent:DIRECT_KEY_ACTIVE')
+      }
+      throw error
+    }
+  })
+
   app.post<{ Params: { id: string } }>('/rms/agent/keys/:id/revoke', { preHandler: requireOwner }, async (request) => {
     const id = ID.parse(request.params.id)
     const done = await request.db.agentKey.updateMany({ where: { id, revokedAt: null }, data: { revokedAt: new Date() } })
     if (done.count === 0 && !(await request.db.agentKey.findUnique({ where: { id } }))) throw notFound('agent:KEY_NOT_FOUND')
     return { ok: true }
+  })
+
+  app.post('/rms/agent/telegram/retire', { preHandler: requireOwner }, async (request) => {
+    const direct = await request.db.agentKey.findFirst({
+      where: { directUserId: { not: null }, revokedAt: null, lastUsedAt: { not: null } },
+      select: { id: true },
+    })
+    if (!direct) throw conflict('agent:DIRECT_KEY_UNVERIFIED')
+    const revoked = await request.db.agentKey.updateMany({
+      where: { directUserId: null, revokedAt: null },
+      data: { revokedAt: new Date() },
+    })
+    return { revoked: revoked.count }
   })
 
   app.post('/rms/agent/users', { preHandler: requireOwner }, async (request) => {
@@ -242,7 +278,7 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
   app.patch<{ Params: { id: string } }>('/rms/agent/users/:id', { preHandler: requireOwner }, async (request) => {
     const id = ID.parse(request.params.id)
     const body = userUpdate.parse(request.body)
-    const done = await request.db.agentUser.updateMany({ where: { id }, data: body })
+    const done = await request.db.agentUser.updateMany({ where: { id, telegramUserId: { not: null } }, data: body })
     if (done.count === 0) throw notFound('agent:USER_NOT_FOUND')
     return { ok: true }
   })
@@ -316,8 +352,9 @@ export async function agentRoutes(app: FastifyInstance): Promise<void> {
       const sha256 = createHash('sha256').update(bytes).digest('hex')
       const { db, businessId } = request
       const inbox = await inboxSettings(db, request.agentUser!.id)
-      const chatId = body.telegramChatId ? BigInt(body.telegramChatId) : null
-      const messageId = body.telegramMessageId ? BigInt(body.telegramMessageId) : null
+      const fromTelegram = request.agentUser?.telegramUserId != null
+      const chatId = fromTelegram && body.telegramChatId ? BigInt(body.telegramChatId) : null
+      const messageId = fromTelegram && body.telegramMessageId ? BigInt(body.telegramMessageId) : null
 
       const existing = await db.receiptDocument.findFirst({
         where: {

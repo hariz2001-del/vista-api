@@ -75,7 +75,7 @@ declare module 'fastify' {
 }
 
 export type AgentRole = 'OWNER' | 'BOOKKEEPER' | 'VIEWER'
-export type AgentPrincipal = { id: string; name: string; role: AgentRole; telegramUserId: string }
+export type AgentPrincipal = { id: string; name: string; role: AgentRole; telegramUserId: string | null }
 
 /** Sign a token for a new session row. Only the owner and hub sessions expire. */
 export function signSession(
@@ -231,30 +231,26 @@ export function hashAgentKey(key: string): string {
 
 const AGENT_RANK: Record<AgentRole, number> = { VIEWER: 0, BOOKKEEPER: 1, OWNER: 2 }
 
-/**
- * Sarang AI's routes. Two things decide what a call may do, and neither is the
- * agent's own say-so:
- *
- *  - the agent key (`Authorization: Bearer vak_…`), made in RMS Settings, which
- *    fixes the business; and
- *  - the Telegram user it acts for (`X-Telegram-User: <id>`), who must be on
- *    that business's list in RMS Settings, with a role high enough.
- *
- * The key holder (the Sarang Hermes profile) passes on who sent the message.
- */
+/** Direct keys bind the role and identity at issuance. Legacy keys use the Telegram allowlist. */
 export function requireAgent(minimum: AgentRole) {
   return async function guard(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
     const header = request.headers.authorization ?? ''
     const key = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
     if (!key.startsWith(AGENT_KEY_PREFIX)) throw unauthorized('agent:UNAUTHORIZED')
-    const row = await prisma.agentKey.findUnique({ where: { keyHash: hashAgentKey(key) } })
+    const row = await prisma.agentKey.findUnique({
+      where: { keyHash: hashAgentKey(key) },
+      include: { directUser: true },
+    })
     if (!row || row.revokedAt) throw unauthorized('agent:UNAUTHORIZED')
 
     const telegram = String(request.headers['x-telegram-user'] ?? '').trim()
-    if (!/^\d{1,20}$/.test(telegram)) throw forbidden('agent:UNKNOWN_USER')
-    const user = await prisma.agentUser.findUnique({
-      where: { businessId_telegramUserId: { businessId: row.businessId, telegramUserId: BigInt(telegram) } },
-    })
+    const user = row.directUserId
+      ? row.directUser
+      : /^\d{1,20}$/.test(telegram) && BigInt(telegram) <= 9223372036854775807n
+        ? await prisma.agentUser.findUnique({
+          where: { businessId_telegramUserId: { businessId: row.businessId, telegramUserId: BigInt(telegram) } },
+        })
+        : null
     if (!user || !user.isActive) throw forbidden('agent:UNKNOWN_USER')
     if (AGENT_RANK[user.role] < AGENT_RANK[minimum]) throw forbidden('agent:NOT_ALLOWED')
 
@@ -264,6 +260,13 @@ export function requireAgent(minimum: AgentRole) {
     request.businessId = row.businessId
     request.db = forBusiness(row.businessId)
     request.staffId = undefined
-    request.agentUser = { id: user.id, name: user.name, role: user.role, telegramUserId: telegram }
+    request.agentUser = { id: user.id, name: user.name, role: user.role, telegramUserId: user.telegramUserId?.toString() ?? null }
   }
+}
+
+/** Keep the same authenticated identity for an internal call to another agent route. */
+export function agentAuthHeaders(request: FastifyRequest): Record<string, string> {
+  const headers = { authorization: request.headers.authorization! }
+  const telegram = request.agentUser?.telegramUserId
+  return telegram === null || telegram === undefined ? headers : { ...headers, 'x-telegram-user': telegram }
 }

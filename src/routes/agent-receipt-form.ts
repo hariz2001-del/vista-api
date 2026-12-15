@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import { isDeepStrictEqual } from 'node:util'
-import { requireAgent } from '../auth.ts'
+import { agentAuthHeaders, requireAgent } from '../auth.ts'
 import { DomainError, conflict, notFound } from '../errors.ts'
 import { formEntries, initialForm, lineWorkflow, readingHash, selectedIndices, type FormOptions, type ReceiptForm } from '../receipt-form.ts'
 import type { Tx } from '../db.ts'
@@ -21,7 +21,7 @@ async function queueAnnotation(tx: Tx, id: string, businessId: string) {
 }
 export async function agentReceiptFormRoutes(app: FastifyInstance) {
   async function invoke(request: FastifyRequest, method: 'GET' | 'POST', path: string, payload?: object) {
-    const reply = await app.inject({ method, url: path, headers: { authorization: request.headers.authorization!, 'x-telegram-user': String(request.headers['x-telegram-user']) }, payload })
+    const reply = await app.inject({ method, url: path, headers: agentAuthHeaders(request), payload })
     const result = reply.json()
     if (reply.statusCode >= 400) throw new DomainError(result.error, reply.statusCode, result.message ?? 'Receipt action failed.')
     return result
